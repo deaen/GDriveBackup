@@ -331,7 +331,7 @@ arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>
         web::WebResponse res;
         GDriveConsts::slotInformation info;
         // look for file
-        req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='slot-{}.gdbsave') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", slot, slot, slot, *parentID));
+        req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='{}') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", getSaveFilename(slot), slot, slot, *parentID));
         req.param("orderBy", "modifiedTime");
         req.param("fields", "files(properties,name,id)");
         res = co_await req.get("https://www.googleapis.com/drive/v3/files");
@@ -349,7 +349,7 @@ arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>
                 info.keybinds = (props.get<std::string_view>(GDriveConsts::keybinds).unwrapOrDefault() == "true") ? true : false;
                 info.editorBackups = (props.get<std::string_view>(GDriveConsts::editorBackups).unwrapOrDefault() == "true") ? true : false;
 
-                if (name == fmt::format("slot-{}.gdbsave", slot))
+                if (name == getSaveFilename(slot))
                     info.type = GDriveConsts::slotType::New;
                 else
                     info.type = GDriveConsts::slotType::Old;
@@ -461,7 +461,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     auto fileID = co_await getFileID(slot, true, fmt::format("Slot {} Save Failed", slot), *parentID, false);
 
     // create zip
-    const auto unzipPath = Mod::get()->getSaveDir() / fmt::format("slot-{}.gdbsave", slot);
+    const auto unzipPath = Mod::get()->getSaveDir() / getSaveFilename(slot);
     auto zipRes = file::Zip::create(unzipPath);
     if (!zipRes)
     {
@@ -601,7 +601,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     req.header("Content-Type", "application/json; charset=UTF-8");
 
     web::WebResponse res;
-    auto reqBody = matjson::makeObject({{"name", fmt::format("slot-{}.gdbsave", slot)}});
+    auto reqBody = matjson::makeObject({{"name", getSaveFilename(slot)}});
 
     reqBody.set("properties", matjson::makeObject({{"slotID", slot},
                                                    {GDriveConsts::editorBackups.data(), Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("level-back-data").save},
@@ -1644,4 +1644,12 @@ void GDriveManager::checkForAutoBackup()
 {
     Notification::create("GDrive Backup: Starting Auto Backup...", NotificationIcon::Loading, 3.f)->show();
     addToQueue(nullptr, 0);
+}
+
+constexpr std::string GDriveManager::getSaveFilename(const int slot)
+{
+    if(slot == 0)
+        return "auto-save.gdbsave";
+    else
+        return fmt::format("slot-{}.gdbsave", slot);
 }

@@ -19,6 +19,12 @@ class GDriveManager : public cocos2d::CCObject
         Working
     };
 
+    enum class boxType
+    {
+      Slot,
+      Auto
+    };
+
     struct fileRevision
     {
         std::string id;
@@ -85,6 +91,7 @@ class GDriveManager : public cocos2d::CCObject
     arc::Future<bool> renameFolder(std::string fileID, std::string name, std::string accountID);
     arc::Future<std::optional<std::string>> getMainFolderID(bool autoCreate = true);
     arc::Future<std::optional<std::string>> getUserFolderID(bool autoCreate = true);
+    constexpr std::string getSaveFilename(int slot);
 
     arc::Future<std::vector<fileRevision>> getRevisionList(int slot);
 
@@ -101,7 +108,8 @@ class GDriveManager : public cocos2d::CCObject
     async::TaskHolder<bool> m_metadataListener;
     async::TaskHolder<std::string> m_emailListener;
 
-    std::map<int, GDriveSlotBox *> m_saveQueue;
+    // std::map<int, std::pair<CCNode*, boxType>> m_saveQueue;
+    std::map<int, GDriveSlotBox*> m_saveQueue;
 
     size_t m_saveProgress = 0;
     size_t m_saveTotal = 0;

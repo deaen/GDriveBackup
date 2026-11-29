@@ -24,19 +24,27 @@ class GDriveSlotBox : public CCNode
     bool getShouldEditMode();
 
   private:
-    bool init(int slot, bool enableEditMode);
-
     CCMenu *m_menu;
     TextInput *m_slotTitle;
-    CCNode *m_infoRow;
     CCNode *m_timeColumn;
+    CCLabelBMFont *m_dateLabel;
     NineSlice *m_separator;
-    CCMenuItemSpriteExtra *m_saveButton;
     ButtonSprite *m_saveButtonSprite;
+    CCMenuItemSpriteExtra *m_saveButton;
+
+    CCNode *m_editMenu;
+    CCMenuItemSpriteExtra *m_slotInfoButton;
+    CCMenuItemSpriteExtra *m_titleButton;
+    CCMenuItemSpriteExtra *m_deleteButton;
+    CCMenuItemSpriteExtra *m_historyButton;
+
+  protected:
+    bool init(int slot, bool enableEditMode);
+
+    CCNode *m_infoRow;
     ButtonSprite *m_loadButtonSprite;
     CCMenuItemSpriteExtra *m_loadButton;
 
-    CCLabelBMFont *m_dateLabel;
     CCLabelBMFont *m_timeLabel;
     CCLabelBMFont *m_sizeLabel;
 
@@ -45,14 +53,8 @@ class GDriveSlotBox : public CCNode
     LoadingSpinner *m_statusSpinner;
     CCMenuItemSpriteExtra *m_statusCancel;
 
-    CCNode *m_editMenu;
-    CCMenuItemSpriteExtra *m_slotInfoButton;
-    CCMenuItemSpriteExtra *m_titleButton;
-    CCMenuItemSpriteExtra *m_deleteButton;
-    CCMenuItemSpriteExtra *m_historyButton;
-
-    static constexpr float width = 136.6f;
-    static constexpr float height = 100.f;
+    static constexpr float m_width = 136.6f;
+    static constexpr float m_height = 100.f;
     int m_slot = 0;
     size_t m_total = 0;
     size_t m_progress = 0;

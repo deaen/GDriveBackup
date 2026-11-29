@@ -2,7 +2,7 @@
 #include "GDriveManager.hpp"
 #include "GDriveSigninPopup.hpp"
 #include "GDriveSizeInfoPopup.hpp"
-#include "GDriveBackupBox.hpp"
+#include "GDriveAutoBox.hpp"
 #include <Geode/ui/GeodeUI.hpp>
 
 GDrivePopup *GDrivePopup::create()
@@ -52,15 +52,16 @@ bool GDrivePopup::init()
     /* Title sprite */
     auto titleSprite = CCSprite::create("title.png"_spr);
     titleSprite->setID("title-sprite"_spr);
-    titleSprite->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(7.f));
+    titleSprite->setScale(.9f);
+    titleSprite->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(4.f)->setNextGap(5.f));
     popupColumn->addChild(titleSprite);
 
     /* Name Row */
     auto nameRow = CCMenu::create();
     nameRow->setContentWidth(popupWidth);
     nameRow->setAnchorPoint({0.5f, 0.5f});
-    nameRow->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(11.f));
-    nameRow->setScale(0.6f);
+    nameRow->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(9.f));
+    nameRow->setScale(.5f);
     nameRow->setID("name-row"_spr);
 
     /* Player Name */
@@ -88,10 +89,11 @@ bool GDrivePopup::init()
     popupColumn->addChild(nameRow);
 
     /* Backup Box */
-    auto backupBox = GDriveBackupBox::create();
-    if(backupBox)
+    auto backupBox = GDriveAutoBox::create();
+    if(backupBox){
+        backupBox->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(18.7f));
         popupColumn->addChild(backupBox);
-
+    }
     /* Slot Row */
     m_slotRow = CCNode::create();
     m_slotRow->setLayout(RowLayout::create()->setGap(-5.f)->setAxisAlignment(AxisAlignment::Start)->setAutoScale(false));
@@ -106,7 +108,7 @@ bool GDrivePopup::init()
 
     m_leftArrowButton = CCMenuItemSpriteExtra::create(leftArrowSpr, this, menu_selector(GDrivePopup::onSlotPageLeft));
     m_leftArrowButton->setID("left-arrow-button"_spr);
-    m_buttonMenu->addChildAtPosition(m_leftArrowButton, Anchor::Left, {(m_leftArrowButton->getContentWidth() / 2) + 7.f, -13.f});
+    m_buttonMenu->addChildAtPosition(m_leftArrowButton, Anchor::Left, {(m_leftArrowButton->getContentWidth() / 2) + 7.f, -34.f});
 
     /* Right Arrow Button */
     auto rightArrowSpr = CCSprite::createWithSpriteFrameName("GJ_arrow_03_001.png");
@@ -115,7 +117,7 @@ bool GDrivePopup::init()
 
     m_rightArrowButton = CCMenuItemSpriteExtra::create(rightArrowSpr, this, menu_selector(GDrivePopup::onSlotPageRight));
     m_rightArrowButton->setID("right-arrow-button"_spr);
-    m_buttonMenu->addChildAtPosition(m_rightArrowButton, Anchor::Right, {-(m_rightArrowButton->getContentWidth() / 2) - 7.f, -13.f});
+    m_buttonMenu->addChildAtPosition(m_rightArrowButton, Anchor::Right, {-(m_rightArrowButton->getContentWidth() / 2) - 7.f, -34.f});
 
     /* Page Button Row */
     m_pageButtonsRow = CCMenu::create();
@@ -212,6 +214,8 @@ bool GDrivePopup::init()
     bottomRightMenu->addChild(modSettingsButton);
 
     bottomRightMenu->setLayout(RowLayout::create()->setAxisAlignment(AxisAlignment::End)->setGap(3.f));
+    
+    nameRow->setZOrder(1);
     return true;
 }
 
