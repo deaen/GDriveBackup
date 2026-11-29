@@ -331,7 +331,7 @@ arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>
         web::WebResponse res;
         GDriveConsts::slotInformation info;
         // look for file
-        req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='slot-{}.gdbsave') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", slot, slot, slot, *parentID));
+        req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='{}') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", getSaveFilename(slot), slot, slot, *parentID));
         req.param("orderBy", "modifiedTime");
         req.param("fields", "files(properties,name,id)");
         res = co_await req.get("https://www.googleapis.com/drive/v3/files");
@@ -349,7 +349,7 @@ arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>
                 info.keybinds = (props.get<std::string_view>(GDriveConsts::keybinds).unwrapOrDefault() == "true") ? true : false;
                 info.editorBackups = (props.get<std::string_view>(GDriveConsts::editorBackups).unwrapOrDefault() == "true") ? true : false;
 
-                if (name == fmt::format("slot-{}.gdbsave", slot))
+                if (name == getSaveFilename(slot))
                     info.type = GDriveConsts::slotType::New;
                 else
                     info.type = GDriveConsts::slotType::Old;
@@ -461,7 +461,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     auto fileID = co_await getFileID(slot, true, fmt::format("Slot {} Save Failed", slot), *parentID, false);
 
     // create zip
-    const auto unzipPath = Mod::get()->getSaveDir() / fmt::format("slot-{}.gdbsave", slot);
+    const auto unzipPath = Mod::get()->getSaveDir() / getSaveFilename(slot);
     auto zipRes = file::Zip::create(unzipPath);
     if (!zipRes)
     {
@@ -484,6 +484,8 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
             auto keys = CCArray::create();
             for (auto [key, value] : CCDictionaryExt<std::string, CCString *>(values))
             {
+                if (!value)
+                    continue;
                 if (key.contains("gv_"))
                     keys->addObject(CCString::create(key));
             }
@@ -502,7 +504,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
             auto levels = GMDict.getDictForKey("GLM_03", false);
             for (auto [key, level] : CCDictionaryExt<std::string_view, GJGameLevel *>(levels))
             {
-                if (!level->isPlatformer())
+                if (!level || !level->isPlatformer())
                     continue;
 
                 level->m_platformerSave = "";
@@ -528,7 +530,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
             auto levels = LLMDict.getArrayForKey("LLM_01", false);
             for (auto level : CCArrayExt<GJGameLevel *>(levels))
             {
-                if (!level->isPlatformer())
+                if (!level || !level->isPlatformer())
                     continue;
 
                 level->m_platformerSave = "";
@@ -602,7 +604,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     req.header("Content-Type", "application/json; charset=UTF-8");
 
     web::WebResponse res;
-    auto reqBody = matjson::makeObject({{"name", fmt::format("slot-{}.gdbsave", slot)}});
+    auto reqBody = matjson::makeObject({{"name", getSaveFilename(slot)}});
 
     reqBody.set("properties", matjson::makeObject({{"slotID", slot},
                                                    {GDriveConsts::editorBackups.data(), Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("level-back-data").save},
@@ -743,7 +745,7 @@ bool GDriveManager::loadGameManagerData(const std::string_view GMString)
 
     for (auto [key, level] : CCDictionaryExt<std::string_view, GJGameLevel *>(levels))
     {
-        if (level == nullptr)
+        if (!level)
             continue;
 
         // create stats string
@@ -798,6 +800,9 @@ bool GDriveManager::loadGameManagerData(const std::string_view GMString)
     auto mapPacks = GameLevelManager::sharedState()->createAndGetMapPacks(packsString.data());
     for (auto pack : CCArrayExt<GJMapPack *>(mapPacks))
     {
+        if (!pack)
+            continue;
+
         if (pack->hasCompletedMapPack())
             GSM->completedMapPack(pack);
 
@@ -832,7 +837,7 @@ bool GDriveManager::loadGameManagerData(const std::string_view GMString)
     {
         for (auto [key, value] : CCDictionaryExt<std::string_view, CCString *>(GMDict.getDictForKey("valueKeeper", false)))
         {
-            if (!key.contains("gv_"))
+            if (!value || !key.contains("gv_"))
                 continue;
 
             auto vint = value->intValue();
@@ -896,7 +901,7 @@ bool GDriveManager::loadLocalLevelManagerData(const std::string_view LLMString)
         auto levels = LLMDict.getArrayForKey("LLM_01", false);
         for (auto level : CCArrayExt<GJGameLevel *>(levels))
         {
-            if (!level->isPlatformer())
+            if (!level || !level->isPlatformer())
                 continue;
 
             level->m_platformerSave = "";
@@ -1509,17 +1514,19 @@ arc::Future<std::string> GDriveManager::getEmail()
 
 void GDriveManager::updateQueue()
 {
-    if (!m_saveQueue.empty() && m_saveQueue.begin()->first)
-    {
-
+    if (!m_saveQueue.empty())
         saveData(m_saveQueue.begin()->first);
-    }
 }
 
-void GDriveManager::addToQueue(GDriveSlotBox *box)
+void GDriveManager::addToQueue(GDriveSlotBox *box, int slot)
 {
-    m_saveQueue.insert_or_assign(box->getSlot(), box);
-    if (m_saveQueue.begin()->first == box->getSlot())
+    if (box)
+        slot = box->getSlot();
+    else if (slot == -999)
+        return;
+
+        m_saveQueue.insert_or_assign(slot, box);
+    if (m_saveQueue.begin()->first == slot)
         updateQueue();
 }
 
@@ -1635,3 +1642,17 @@ geode::async::TaskHolder<std::string> *GDriveManager::getEmailListner()
 {
     return &m_emailListener;
 };
+
+void GDriveManager::checkForAutoBackup()
+{
+    Notification::create("GDrive Backup: Starting Auto Backup...", NotificationIcon::Loading, 3.f)->show();
+    addToQueue(nullptr, 0);
+}
+
+constexpr std::string GDriveManager::getSaveFilename(const int slot)
+{
+    if(slot == 0)
+        return "auto-save.gdbsave";
+    else
+        return fmt::format("slot-{}.gdbsave", slot);
+}

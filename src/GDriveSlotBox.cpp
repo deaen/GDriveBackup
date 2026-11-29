@@ -29,7 +29,7 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
     m_editMode = enableEditMode;
     m_shouldEditMode = enableEditMode;
 
-    this->setContentSize({width, height});
+    this->setContentSize({m_width, m_height});
     this->setAnchorPoint({0.5f, 0.5f});
     this->setID(fmt::format("slot-box-{}", getSlot()));
 
@@ -38,40 +38,40 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
     backgroundSpr->setInsets({backgroundSpr->getContentWidth() / 3.f, backgroundSpr->getContentHeight() / 3.f, backgroundSpr->getContentWidth() / 3.f, backgroundSpr->getContentHeight() / 3.f});
     backgroundSpr->setAnchorPoint({0.5, 0.5});
     backgroundSpr->setColor({53, 79, 179});
-    backgroundSpr->setContentSize({width - 5.f, height + 10.f});
+    backgroundSpr->setContentSize({m_width - 5.f, m_height + 10.f});
     backgroundSpr->setID("background"_spr);
     this->addChildAtPosition(backgroundSpr, Anchor::Center);
 
     /* Borders */
     auto topBorder = NineSlice::createWithSpriteFrameName("GJ_commentTop2_001.png");
     topBorder->setInsetLeft(topBorder->getContentWidth() / 2);
-    topBorder->setContentWidth(width);
+    topBorder->setContentWidth(m_width);
     topBorder->setID("top-border"_spr);
     this->addChildAtPosition(topBorder, Anchor::Top);
 
     auto bottomBorder = NineSlice::createWithSpriteFrameName("GJ_commentTop2_001.png");
     bottomBorder->setInsetLeft(bottomBorder->getContentWidth() / 2);
-    bottomBorder->setContentWidth(width);
+    bottomBorder->setContentWidth(m_width);
     bottomBorder->setScaleY(-1.f);
     bottomBorder->setID("bottom-border"_spr);
     this->addChildAtPosition(bottomBorder, Anchor::Bottom);
 
     auto rightBorder = NineSlice::createWithSpriteFrameName("GJ_commentSide2_001.png");
-    rightBorder->setContentHeight(height - 20.f);
+    rightBorder->setContentHeight(m_height - 20.f);
     rightBorder->setAnchorPoint({0.f, 0.5f});
     rightBorder->setScaleX(-1.f);
     rightBorder->setID("right-border"_spr);
     this->addChildAtPosition(rightBorder, Anchor::Right);
 
     auto leftBorder = NineSlice::createWithSpriteFrameName("GJ_commentSide2_001.png");
-    leftBorder->setContentHeight(height - 20.f);
+    leftBorder->setContentHeight(m_height - 20.f);
     leftBorder->setAnchorPoint({0., 0.5f});
     leftBorder->setID("left-border"_spr);
     this->addChildAtPosition(leftBorder, Anchor::Left);
 
     /* Menu */
     m_menu = CCMenu::create();
-    m_menu->setContentSize({width, height - 5.f});
+    m_menu->setContentSize({m_width, m_height - 5.f});
     m_menu->setID("menu"_spr);
 
     /* Title */
@@ -87,7 +87,7 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
 
     /* Info Row */
     m_infoRow = CCNode::create();
-    m_infoRow->setContentWidth(width + 17.f);
+    m_infoRow->setContentWidth(m_width + 17.f);
     m_infoRow->setAnchorPoint({0.5f, 0.5f});
     m_infoRow->setID("info-row"_spr);
 
@@ -103,12 +103,12 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
     m_timeColumn->setAnchorPoint({0.5f, 0.5f});
     m_timeColumn->setID("time-column"_spr);
 
-    /*Date Label */
+    /* Date Label */
     m_dateLabel = CCLabelBMFont::create("Saved", "chatFont.fnt");
-    m_dateLabel->setID("time-label"_spr);
+    m_dateLabel->setID("date-label"_spr);
     m_timeColumn->addChild(m_dateLabel);
 
-    /*Time Label */
+    /* Time Label */
     m_timeLabel = CCLabelBMFont::create("Never", "chatFont.fnt");
     m_timeLabel->setID("time-label"_spr);
     m_timeColumn->addChild(m_timeLabel);
@@ -137,19 +137,19 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
     /* Separator */
     m_separator = NineSlice::createWithSpriteFrameName("floorLine_01_001.png");
     m_separator->setInsetLeft(m_separator->getContentWidth() / 3);
-    m_separator->setContentSize({width, 1.f});
+    m_separator->setContentSize({m_width, 1.f});
     m_separator->setID("separator"_spr);
     m_menu->addChild(m_separator);
 
     /* Save Button */
-    m_saveButtonSprite = ButtonSprite::create("Save", width, width, 1.f, false, "goldFont.fnt", "GJ_button_01.png");
+    m_saveButtonSprite = ButtonSprite::create("Save", m_width, m_width, 1.f, false, "goldFont.fnt", "GJ_button_01.png");
     m_saveButton = CCMenuItemSpriteExtra::create(m_saveButtonSprite, this, menu_selector(GDriveSlotBox::onSave));
     m_saveButton->setID("save-button"_spr);
     m_saveButton->m_scaleMultiplier = 1.1f;
     m_menu->addChild(m_saveButton);
 
     /* Load Button */
-    m_loadButtonSprite = ButtonSprite::create("Load", width, width, 1.f, false, "goldFont.fnt", "GJ_button_01.png");
+    m_loadButtonSprite = ButtonSprite::create("Load", m_width, m_width, 1.f, false, "goldFont.fnt", "GJ_button_01.png");
     m_loadButton = CCMenuItemSpriteExtra::create(m_loadButtonSprite, this, menu_selector(GDriveSlotBox::onLoad));
     m_loadButton->setID("load-button"_spr);
     m_loadButton->m_scaleMultiplier = 1.1f;
@@ -179,17 +179,17 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
 
     /* Edit Menu */
     m_editMenu = CCNode::create();
-    m_editMenu->setContentSize({width, 95.f});
+    m_editMenu->setContentSize({m_width, 95.f});
     m_editMenu->setID("edit-menu"_spr);
     m_menu->addChild(m_editMenu);
 
     auto firstEditRow = CCMenu::create();
-    firstEditRow->setContentWidth(width);
+    firstEditRow->setContentWidth(m_width);
     firstEditRow->setID("first-edit-row"_spr);
     m_editMenu->addChild(firstEditRow);
 
     auto secondEditRow = CCMenu::create();
-    secondEditRow->setContentWidth(width);
+    secondEditRow->setContentWidth(m_width);
     secondEditRow->setID("second-edit-row"_spr);
     m_editMenu->addChild(secondEditRow);
 

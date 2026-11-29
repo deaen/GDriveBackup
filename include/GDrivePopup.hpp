@@ -50,5 +50,5 @@ class GDrivePopup : public Popup
     bool m_editMode = false;
 
     static constexpr float popupWidth = 470.f;
-    static constexpr float popupHeight = 255.f;
+    static constexpr float popupHeight = 285.f;
 };
