@@ -146,7 +146,7 @@ void GDriveManager::verify()
     });
 }
 
-void GDriveManager::signout(const bool openAgain)
+arc::Future<void> GDriveManager::signout(const bool openAgain, const std::string error)
 {
     m_saveListener.cancel();
     m_loadListener.cancel();
@@ -154,18 +154,28 @@ void GDriveManager::signout(const bool openAgain)
     m_emailListener.cancel();
     m_saveQueue.clear();
 
-    if (m_currentPopup)
-        m_currentPopup->removeFromParent();
-    if (m_currentSigninPopup)
-        m_currentSigninPopup->removeFromParent();
+    queueInMainThread([this, &openAgain] {
+        if (m_currentPopup)
+            m_currentPopup->removeFromParent();
+        if (m_currentSigninPopup)
+            m_currentSigninPopup->removeFromParent();
 
-    Mod::get()->getSaveContainer().clear();
+        Mod::get()->getSaveContainer().clear();
 
-    if (openAgain)
-        GDrivePopup::create();
+        if (openAgain)
+            GDrivePopup::create();
+    });
+
+    if (!error.empty())
+    {
+        showError("Failed to authenticate,", error, false);
+        log::warn("{}", error);
+    }
+
+    co_return;
 }
 
-arc::Future<std::optional<std::string>> GDriveManager::findFolder(const std::string name, const bool findByaccountID, const std::string accountID, const std::string parentID)
+arc::Future<Result<std::string>> GDriveManager::findFolder(const std::string name, const bool findByaccountID, const std::string accountID, const std::string parentID)
 {
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", co_await getAccessToken()));
@@ -188,16 +198,16 @@ arc::Future<std::optional<std::string>> GDriveManager::findFolder(const std::str
         auto id = res.json().unwrapOrDefault()["files"][0].get<std::string>("id").unwrapOrDefault();
         if (!id.empty())
         {
-            co_return id;
+            co_return Ok(id);
         }
     }
     else
-        log::warn("Folder id find error: {}", res.string());
+        co_return Err("findFolder failed. ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
-    co_return std::nullopt;
+    co_return Ok("");
 }
 
-arc::Future<std::optional<std::string>> GDriveManager::createFolder(const std::string name, const std::string accountID, const std::string parentID)
+arc::Future<Result<std::string>> GDriveManager::createFolder(const std::string name, const std::string accountID, const std::string parentID)
 {
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", co_await getAccessToken()));
@@ -221,15 +231,15 @@ arc::Future<std::optional<std::string>> GDriveManager::createFolder(const std::s
     {
         auto id = res.json().unwrapOrDefault().get<std::string>("id").unwrapOrDefault();
         if (!id.empty())
-            co_return id;
+            co_return Ok(id);
     }
     else
-        log::warn("Folder creation error: {}", res.string());
+        co_return Err("createFolder failed. ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
-    co_return std::nullopt;
+    co_return Ok("");
 }
 
-arc::Future<bool> GDriveManager::renameFolder(const std::string fileID, const std::string name, const std::string accountID)
+arc::Future<Result<void>> GDriveManager::renameFolder(const std::string fileID, const std::string name, const std::string accountID)
 {
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", co_await getAccessToken()));
@@ -241,39 +251,45 @@ arc::Future<bool> GDriveManager::renameFolder(const std::string fileID, const st
 
     auto res = co_await req.patch(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID));
     if (res.ok())
-        co_return true;
+        co_return Ok();
     else
         log::warn("Folder id rename error: {}", res.string());
 
-    co_return false;
+    co_return Err("renameFolder failed. ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 }
 
-arc::Future<std::optional<std::string>> GDriveManager::getMainFolderID(const bool autoCreate)
+arc::Future<Result<std::string>> GDriveManager::getMainFolderID(const bool autoCreate)
 {
-    std::string gdriveFolderName = "GDrive Backup";
-    std::string gdriveaccountID = "gdriveMainFolder";
+    constexpr std::string gdriveFolderName = "GDrive Backup";
+    constexpr std::string gdriveaccountID = "gdriveMainFolder";
 
     // find big gdrive
-    auto gdriveFolderID = co_await findFolder(gdriveFolderName, true, gdriveaccountID);
+    auto gdriveFolderID = GEODE_CO_UNWRAP(co_await findFolder(gdriveFolderName, true, gdriveaccountID));
 
-    if (!gdriveFolderID)
+    if (gdriveFolderID.empty())
     {
         // look for old big gdrive
-        auto oldGDriveFolderID = co_await findFolder(gdriveFolderName, false);
-        if (oldGDriveFolderID)
+        auto oldGDriveFolderID = GEODE_CO_UNWRAP(co_await findFolder(gdriveFolderName, false));
+        if (!oldGDriveFolderID.empty())
         {
-            if (co_await renameFolder(*oldGDriveFolderID, gdriveFolderName, gdriveaccountID))
-                gdriveFolderID = *oldGDriveFolderID;
+            auto renameRes = co_await renameFolder(oldGDriveFolderID, gdriveFolderName, gdriveaccountID);
+            if (renameRes)
+                gdriveFolderID = oldGDriveFolderID;
+            else
+                co_return std::move(renameRes).asErr();
         }
         // else just create
         else if (autoCreate)
-            gdriveFolderID = co_await createFolder(gdriveFolderName);
+            gdriveFolderID = GEODE_CO_UNWRAP(co_await createFolder(gdriveFolderName));
     }
 
-    co_return gdriveFolderID;
+    if (!gdriveFolderID.empty())
+        co_return Ok(gdriveFolderID);
+    else
+        co_return Err("Couldn't get main folder ID");
 }
 
-arc::Future<std::optional<std::string>> GDriveManager::getUserFolderID(const bool autoCreate)
+arc::Future<Result<std::string>> GDriveManager::getUserFolderID(const bool autoCreate)
 {
     std::string gdriveFolderName = "GDrive Backup";
     std::string userFolderName;
@@ -289,120 +305,94 @@ arc::Future<std::optional<std::string>> GDriveManager::getUserFolderID(const boo
         userFolderName = "Unregistered saves";
 
     // find big gdrive
-    auto gdriveFolderID = co_await getMainFolderID(autoCreate);
+    auto gdriveFolderID = GEODE_CO_UNWRAP(co_await getMainFolderID(autoCreate));
 
-    if (gdriveFolderID)
+    if (!gdriveFolderID.empty())
     {
         // look for new name styled save
-        auto userFolderID = co_await findFolder(userFolderName, true, accountID, *gdriveFolderID);
-
-        if (userFolderID)
-            co_return userFolderID;
-
+        auto userFolderID = GEODE_CO_UNWRAP(co_await findFolder(userFolderName, true, accountID, gdriveFolderID));
+        if (!userFolderID.empty())
+            co_return Ok(userFolderID);
         // before creating lets first look for old style name
-        auto oldNameduserFolderID = co_await findFolder(accountID, false, "", *gdriveFolderID);
+        auto oldNameduserFolderID = GEODE_CO_UNWRAP(co_await findFolder(accountID, false, "", gdriveFolderID));
 
         // if found lets rename it so we dont do this again else jus auto create
-        if (oldNameduserFolderID)
+        if (!oldNameduserFolderID.empty())
         {
-            if (co_await renameFolder(*oldNameduserFolderID, userFolderName, accountID))
-                co_return oldNameduserFolderID;
+            auto renameRes = co_await renameFolder(oldNameduserFolderID, userFolderName, accountID);
+            if (renameRes)
+                co_return Ok(oldNameduserFolderID);
+            else
+                co_return std::move(renameRes).asErr();
         }
         else if (autoCreate)
         {
-            userFolderID = co_await createFolder(userFolderName, accountID, *gdriveFolderID);
-            if (userFolderID)
-                co_return userFolderID;
+            userFolderID = GEODE_CO_UNWRAP(co_await createFolder(userFolderName, accountID, gdriveFolderID));
+            if (!userFolderID.empty())
+                co_return Ok(userFolderID);
         }
     }
 
-    co_return std::nullopt;
+    log::warn("gdriveFolderID empty: {}", gdriveFolderID.empty());
+    co_return Err("Couldn't find user folder");
 }
 
-arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>> GDriveManager::getFileID(const int slot, bool autoCreateFolder, std::string error, std::string defparentID, bool visibleError)
+arc::Future<Result<std::pair<std::string, GDriveConsts::slotInformation>>> GDriveManager::getFileID(const int slot, bool autoCreateFolder, std::string defaultParentID)
 {
     std::string token = co_await getAccessToken();
-    std::optional<std::string> parentID = (defparentID.empty()) ? co_await getUserFolderID(autoCreateFolder) : defparentID;
+    std::string parentID = (defaultParentID.empty()) ? GEODE_CO_UNWRAP(co_await getUserFolderID(autoCreateFolder)) : defaultParentID;
 
-    if (parentID)
+    auto req = web::WebRequest();
+    req.header("Authorization", fmt::format("Bearer {}", token));
+    web::WebResponse res;
+    GDriveConsts::slotInformation info;
+    // look for file
+    req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='{}') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", getSaveFilename(slot), slot, slot, parentID));
+    req.param("orderBy", "modifiedTime");
+    req.param("fields", "files(properties,name,id)");
+    res = co_await req.get("https://www.googleapis.com/drive/v3/files");
+
+    if (res.ok())
     {
-        auto req = web::WebRequest();
-        req.header("Authorization", fmt::format("Bearer {}", token));
-        web::WebResponse res;
-        GDriveConsts::slotInformation info;
-        // look for file
-        req.param("q", "((properties has { key='slotID' " + fmt::format("and value='{}'", slot) + " }" + fmt::format(" and name='{}') or name='save-{}' or name='save-{}.dat') and trashed=false and '{}' in parents", getSaveFilename(slot), slot, slot, *parentID));
-        req.param("orderBy", "modifiedTime");
-        req.param("fields", "files(properties,name,id)");
-        res = co_await req.get("https://www.googleapis.com/drive/v3/files");
+        auto name = res.json().unwrapOrDefault()["files"][0].get<std::string>("name").unwrapOrDefault();
+        auto id = res.json().unwrapOrDefault()["files"][0].get<std::string>("id").unwrapOrDefault();
+        auto props = res.json().unwrapOrDefault()["files"][0].get<matjson::Value>("properties").unwrapOrDefault();
 
-        if (res.ok())
+        if (!id.empty())
         {
-            auto name = res.json().unwrapOrDefault()["files"][0].get<std::string>("name").unwrapOrDefault();
-            auto id = res.json().unwrapOrDefault()["files"][0].get<std::string>("id").unwrapOrDefault();
-            auto props = res.json().unwrapOrDefault()["files"][0].get<matjson::Value>("properties").unwrapOrDefault();
+            info.platformerSaves = (props.get<std::string_view>(GDriveConsts::platformerSaves).unwrapOrDefault() == "true") ? true : false;
+            info.gameOptions = (props.get<std::string_view>(GDriveConsts::gameOptions).unwrapOrDefault() == "true") ? true : false;
+            info.keybinds = (props.get<std::string_view>(GDriveConsts::keybinds).unwrapOrDefault() == "true") ? true : false;
+            info.editorBackups = (props.get<std::string_view>(GDriveConsts::editorBackups).unwrapOrDefault() == "true") ? true : false;
 
-            if (!id.empty())
-            {
-                info.platformerSaves = (props.get<std::string_view>(GDriveConsts::platformerSaves).unwrapOrDefault() == "true") ? true : false;
-                info.gameOptions = (props.get<std::string_view>(GDriveConsts::gameOptions).unwrapOrDefault() == "true") ? true : false;
-                info.keybinds = (props.get<std::string_view>(GDriveConsts::keybinds).unwrapOrDefault() == "true") ? true : false;
-                info.editorBackups = (props.get<std::string_view>(GDriveConsts::editorBackups).unwrapOrDefault() == "true") ? true : false;
-
-                if (name == getSaveFilename(slot))
-                    info.type = GDriveConsts::slotType::New;
-                else
-                    info.type = GDriveConsts::slotType::Old;
-
-                co_return std::make_pair(id, info);
-            }
+            if (name == getSaveFilename(slot))
+                info.type = GDriveConsts::slotType::New;
             else
-            {
-                if (visibleError)
-                    co_await waitForMainThread([this, slot, errStr = error] {
-                        showError(errStr.c_str(), "slot save not found", false);
-                    });
-            }
+                info.type = GDriveConsts::slotType::Old;
         }
-        else
-        {
-            log::warn("{}", res.string());
 
-            if (res.code() == 401 && res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault() == "UNAUTHENTICATED")
-            {
-                signout(true);
-                if (visibleError)
-                    co_await waitForMainThread([this] {
-                        showError("Failed to authenticate,", "please sign in again", false);
-                    });
-            }
-            else if (visibleError)
-            {
-                auto code = res.code();
-                auto status = res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault();
-                co_await waitForMainThread([this, slot, errStr = error, code, status] {
-                    showError(errStr.c_str(), fmt::format("error: {} {}", code, status), false);
-                });
-            }
-        }
+        co_return Ok(std::make_pair(id, info));
     }
     else
     {
-        if (visibleError)
-            co_await waitForMainThread([this] { showError("Couldn't find user folder", "", false); });
+        log::warn("{}", res.string());
+
+        if (res.code() == 401 && res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault() == "UNAUTHENTICATED")
+            co_await signout(true, "Failed to authenticate, please sign in again");
+        else
+            co_return Err("File ID Error({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
     }
 
-    co_return std::nullopt;
+    co_return Err("File ID Error (IDK)");
 }
 
 void GDriveManager::saveData(const int slot)
 {
     auto req = web::WebRequest().onProgress([this, slot](web::WebProgress const &p) {
-        if (m_saveQueue[slot])
-            m_saveQueue[slot]->setStatusPercentage(m_saveProgress + p.uploaded());
+        boxPercentageEvent(slot).send(m_saveProgress + p.uploaded());
     });
 
-    m_saveListener.spawn(uploadSave(slot, req), [this, slot](bool ok) {
+    m_saveListener.spawn(uploadSave(slot, req), [this, slot](Result<void> res) {
         if (m_saveQueue[slot])
         {
             m_saveQueue[slot]->setStatusVisiblity(false);
@@ -416,8 +406,10 @@ void GDriveManager::saveData(const int slot)
             }
         }
 
-        if (ok)
+        if (res)
             Notification::create(fmt::format("GDrive Backup: Slot {} Save Complete!", slot), NotificationIcon::Success, 5.f)->show();
+        else
+            showError("", *res.err(), false);
 
         removeFromQueue(slot);
     });
@@ -425,51 +417,36 @@ void GDriveManager::saveData(const int slot)
 
 void GDriveManager::loadData(const int slot)
 {
-    auto loadLayer = GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
+    GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
 
-    auto req = web::WebRequest().onProgress([this, loadLayer](web::WebProgress const &p) {
-        if (loadLayer)
-            loadLayer->setPercentage(m_loadProgress + p.downloaded());
+    auto req = web::WebRequest().onProgress([this](web::WebProgress const &p) {
+        loadLayerSetPercentageEvent().send(m_loadProgress + p.downloaded());
     });
 
-    m_loadListener.spawn(downloadSave(slot, req, loadLayer), [slot](bool ok) {
+    m_loadListener.spawn(downloadSave(slot, req), [this, slot](Result<void> res) {
         if (auto popup = GDriveManager::getInstance()->getCurrentPopup())
             popup->hideLoadLayer();
 
-        if (ok)
+        if (res)
             Notification::create(fmt::format("GDrive Backup: Slot {} Load Complete!", slot), NotificationIcon::Success, 5.f)->show();
+        else
+            showError("", *res.err(), false);
     });
 }
 
-arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest responseReq)
+arc::Future<Result<void>> GDriveManager::uploadSave(const int slot, web::WebRequest responseReq)
 {
-    co_await waitForMainThread([slot, this] {
-        if (m_saveQueue[slot])
-            m_saveQueue[slot]->setStatusMessage("Preparing...");
-    });
-
+    boxMessageEvent(slot).send("Preparing...");
     std::string resumableURL;
     std::string token = co_await getAccessToken();
 
-    std::optional<std::string> parentID = co_await getUserFolderID(true);
-    if (!parentID)
-    {
-        co_await waitForMainThread([this] { showError("Couldn't find user folder", "", false); });
-        co_return false;
-    }
+    auto parentID = GEODE_CO_UNWRAP(co_await getUserFolderID(true));
 
-    auto fileID = co_await getFileID(slot, true, fmt::format("Slot {} Save Failed", slot), *parentID, false);
+    auto fileID = GEODE_CO_UNWRAP(co_await getFileID(slot, true, parentID));
 
     // create zip
     const auto unzipPath = Mod::get()->getSaveDir() / getSaveFilename(slot);
-    auto zipRes = file::Zip::create(unzipPath);
-    if (!zipRes)
-    {
-        co_await waitForMainThread([this] {
-            showError("Couldn't create save file,", "please try again", false);
-        });
-        co_return false;
-    }
+    auto zipRes = GEODE_CO_UNWRAP(file::Zip::create(unzipPath));
 
     // get gm and llm strings
     std::optional<std::string> GMString = co_await async::waitForMainThread<std::string>([] {
@@ -541,21 +518,22 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
             LLMDict.removeKey("LLM_01");
             LLMDict.setArrayForKey("LLM_01", levels);
         }
+
         return ZipUtils::compressString(LLMDict.saveRootSubDictToString(), false, 11, 0);
     });
 
     {
-        auto zip = std::move(zipRes).unwrap();
+        auto zip = std::move(zipRes);
 
-        Result<> GMRes = Err("GMString is not here");
+        Result<void> GMRes = Err("GMString is not here");
         if (GMString)
             GMRes = (GMString->empty()) ? Ok() : zip.add("CCGameManager.dat", *GMString);
 
-        Result<> LLMRes = Err("LLMString is not here");
+        Result<void> LLMRes = Err("LLMString is not here");
         if (LLMString)
             LLMRes = (LLMString->empty()) ? Ok() : zip.add("CCLocalLevels.dat", *LLMString);
 
-        Result<> backupRes = Ok();
+        Result<void> backupRes = Ok();
         auto editorBackupDir = file::readDirectory(AutoBackupPopup::backupDirectory());
         if (Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("level-back-data").save && editorBackupDir && !editorBackupDir.unwrap().empty())
         {
@@ -564,7 +542,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
                 {
                     if (!file.isFile())
                         continue;
-                    
+
                     if (!zip.addFrom(file.makePreferred(), GDriveConsts::auto_backups))
                         backupRes = Err(fmt::format("Couldn't add this file to the zip: {}", file.c_str()));
                 }
@@ -573,23 +551,14 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
         }
         if (!GMRes || !LLMRes || !backupRes)
         {
-            co_await waitForMainThread([this] {
-                showError("Couldn't add save file(s),", "please try again", false);
-            });
             log::warn("GMRes: {} | LLMRes: {} | backupRes: {}", GMRes, LLMRes, backupRes);
-
-            co_return false;
+            co_return Err("Couldn't add save file(s), please try again");
         }
     }
 
     auto zipDataRes = file::readBinary(unzipPath);
     if (!zipDataRes)
-    {
-        co_await waitForMainThread([this] {
-            showError("Couldn't read save file,", "please try again", false);
-        });
-        co_return false;
-    }
+        co_return Err("Couldn't read save file, please try again");
 
     auto zipData = std::move(zipDataRes).unwrap();
 
@@ -612,16 +581,16 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
                                                    {GDriveConsts::keybinds.data(), Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("keybind-data").save},
                                                    {GDriveConsts::platformerSaves.data(), Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("platformer-data").save}}));
 
-    if (!fileID || fileID->first.empty())
+    if (fileID.first.empty())
     {
-        reqBody.set("parents", std::vector<matjson::Value>({*parentID}));
+        reqBody.set("parents", std::vector<matjson::Value>({parentID}));
         req.bodyJSON(reqBody);
         res = co_await req.post("https://www.googleapis.com/upload/drive/v3/files");
     }
     else
     {
         req.bodyJSON(reqBody);
-        res = co_await req.patch(fmt::format("https://www.googleapis.com/upload/drive/v3/files/{}", fileID->first));
+        res = co_await req.patch(fmt::format("https://www.googleapis.com/upload/drive/v3/files/{}", fileID.first));
     }
 
     if (res.ok())
@@ -634,21 +603,10 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     }
 
     if (res.error() || resumableURL.empty())
-    {
-        log::warn("{}", res.string());
-        co_await waitForMainThread([&res, slot, this] {
-            showError(fmt::format("Slot {} Save Failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-        });
-        co_return false;
-    }
+        co_return Err("Slot {} Save Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
-    co_await waitForMainThread([this, slot] {
-        if (m_saveQueue[slot])
-        {
-            m_saveQueue[slot]->setStatusMessage("Saving...");
-            m_saveQueue[slot]->showPercentage(m_saveTotal);
-        }
-    });
+            boxMessageEvent(slot).send("Saving...");
+            boxPercentageEvent(slot).send(m_saveTotal);
 
     /* Upload Data */
     responseReq.header("Authorization", fmt::format("Bearer {}", token));
@@ -685,11 +643,8 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
             else
             {
                 // assume the worst.
-                co_await waitForMainThread([&res, slot, this] {
-                    showError(fmt::format("Slot {} Save Failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                });
                 log::warn("{}", res.string());
-                co_return false;
+                co_return Err("Slot {} Save Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
             }
         }
         else
@@ -699,21 +654,15 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
                 size_t r = utils::numFromString<size_t>(utils::string::split(range->at(0), "-").back()).unwrapOrDefault();
                 if (r == 0)
                 {
-                    co_await waitForMainThread([&res, slot, this] {
-                        showError(fmt::format("Slot {} Save Failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                    });
                     log::warn("{}", res.string());
-                    co_return false;
+                    co_return Err("Slot {} Save Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
                 }
                 i = r + 1;
             }
             else
             {
-                co_await waitForMainThread([&res, slot, this] {
-                    showError(fmt::format("Slot {} Save Failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                });
                 log::warn("{}", res.string());
-                co_return false;
+                co_return Err("Slot {} Save Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
             }
         }
     }
@@ -723,7 +672,7 @@ arc::Future<bool> GDriveManager::uploadSave(const int slot, web::WebRequest resp
     m_metadataMap[slot]["timestamp"] = std::to_string(std::time(nullptr));
     m_metadataMap[slot]["size"] = std::to_string(m_saveTotal);
 
-    co_return true;
+    co_return Ok();
 }
 
 bool GDriveManager::loadGameManagerData(const std::string_view GMString)
@@ -918,53 +867,33 @@ bool GDriveManager::loadLocalLevelManagerData(const std::string_view LLMString)
     return true;
 }
 
-arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest responseReq, GDriveLoadLayer *loadLayer, GDriveConsts::slotType saveFileType, ByteVector saveFile)
+arc::Future<Result<void>> GDriveManager::downloadSave(const int slot, web::WebRequest responseReq, GDriveConsts::slotType saveFileType, ByteVector saveFile)
 {
     if (saveFile.empty())
     {
-        co_await waitForMainThread([&loadLayer] {
-            if (loadLayer)
-                loadLayer->setMessage("Preparing...");
-        });
+        loadLayerSetMessageEvent().send("Preparing...");
 
         m_loadProgress = 0;
         m_loadTotal = 0;
         std::string token = co_await getAccessToken();
-        std::optional<std::string> parentID = co_await getUserFolderID(true);
+        auto parentID = GEODE_CO_UNWRAP(co_await getUserFolderID(true));
 
-        if (!parentID)
-        {
-            co_await waitForMainThread([this] { showError("Couldn't find user folder", "", false); });
-            co_return false;
-        }
+        auto fileID = GEODE_CO_UNWRAP(co_await getFileID(slot, true, parentID));
 
-        auto fileID = co_await getFileID(slot, true, fmt::format("Slot {} Save Failed", slot, *parentID));
-        if (!fileID)
-        {
-            co_await waitForMainThread([this] { showError("Couldn't find file", "", false); });
-            co_return false;
-        }
-
-        co_await waitForMainThread([this, loadLayer, &fileID] { if(loadLayer) loadLayer->showFileInfo(fileID->second); });
-        saveFileType = fileID->second.type;
+        loadLayerShowInfoEvent().send(fileID.second);
+        saveFileType = fileID.second.type;
 
         auto req = web::WebRequest();
         req.header("Authorization", fmt::format("Bearer {}", token));
 
         /* Get file size */
         req.param("fields", "size");
-        auto res = co_await req.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID->first));
+        auto res = co_await req.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID.first));
         if (res.ok())
         {
             auto size = numFromString<size_t>(res.json().unwrapOrDefault().get<std::string>("size").unwrapOrDefault()).unwrapOrDefault();
-
-            if (size == 0)
-            {
-                co_await waitForMainThread([&res, slot, this] {
-                    showError(fmt::format("Slot {} load Failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                });
-                co_return false;
-            }
+            if (size <= 0)
+                co_return Err("Slot {} Load Failed. Size is zero or less ({})", slot, size);
 
             m_loadTotal = size;
             m_metadataMap[slot]["size"] = std::to_string(size);
@@ -972,13 +901,8 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
         else
             log::warn("{}", res.string());
 
-        co_await waitForMainThread([&loadLayer, this, slot] {
-            if (loadLayer)
-            {
-                loadLayer->setMessage(fmt::format("Downloading Slot {} Data...", slot));
-                loadLayer->showPercentage(m_loadTotal);
-            }
-        });
+        loadLayerSetMessageEvent().send(fmt::format("Downloading Slot {} Data...", slot));
+        loadLayerShowPercentageEvent().send(m_loadTotal);
 
         /* Download Data */
         responseReq.param("alt", "media");
@@ -993,7 +917,7 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
 
             responseReq.removeHeader("range");
             responseReq.header("range", fmt::format("bytes={}-{}", i, i + currentSize - 1));
-            res = co_await responseReq.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID->first));
+            res = co_await responseReq.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID.first));
 
             if (res.ok())
             {
@@ -1006,23 +930,13 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
                 {
                     size_t r = utils::numFromString<size_t>(utils::string::split(utils::string::split(range->at(0), "-").back(), "/").front()).unwrapOrDefault();
                     if (r == 0)
-                    {
-                        co_await waitForMainThread([&res, slot, this] {
-                            showError(fmt::format("Slot {} load Failed", slot), "Can't extract header", false);
-                        });
-                        co_return false;
-                    }
+                        co_return Err("Slot {} Load Failed, can't extract headers.", slot);
 
                     saveFile.insert(saveFile.end(), res.data().begin(), res.data().end());
                     i = r + 1;
                 }
                 else
-                {
-                    co_await waitForMainThread([&res, slot, this] {
-                        showError(fmt::format("Slot {} load Failed", slot), "Can't get header", false);
-                    });
-                    co_return false;
-                }
+                    co_return Err("Slot {} Load Failed, can't get headers.", slot);
             }
             else if (res.badClient())
             {
@@ -1033,21 +947,12 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
                     continue;
                 }
                 else
-                {
-                    // assume the worst.
-                    co_await waitForMainThread([&res, slot, this] {
-                        showError(fmt::format("Slot {} timeout Reached", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                    });
-                    co_return false;
-                }
+                    co_return Err("Slot {} Load Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
             }
             else
             {
                 log::warn("{}", res.string());
-                co_await waitForMainThread([&res, slot, this] {
-                    showError(fmt::format("Slot {} Load failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-                });
-                co_return false;
+                co_return Err("Slot {} Load Failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
             }
         }
     }
@@ -1067,18 +972,14 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
             auto unzipRes = file::Unzip::create(saveFile);
             if (!unzipRes)
             {
-                co_await waitForMainThread([this] {
-                    showError("Couldn't read save file,", "please try again", false);
-                });
-                co_return false;
+                log::warn("{}", unzipRes.err());
+                co_return Err("Couldn't read save file, please try again");
             }
             auto unzip = std::move(unzipRes).unwrap().extractAllTo(unzipPath);
-            if (!unzipRes || !unzip)
+            if (!unzip)
             {
-                co_await waitForMainThread([this] {
-                    showError("Couldn't read save file,", "please try again", false);
-                });
-                co_return false;
+                log::warn("{}", unzip.err());
+                co_return Err("Couldn't read save file, please try again");
             }
         }
 
@@ -1088,9 +989,7 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
             if (GMRes)
                 GMData = *GMRes;
             else
-                co_await waitForMainThread([this, &GMRes] {
-                    showError("Couldn't read CCGameManger", GMRes.err()->toString(), false);
-                });
+                co_return Err("Couldn't read CCGameManger ({})", GMRes.err()->toString());
         }
 
         if (asp::fs::exists(unzipPath / LLMName))
@@ -1100,9 +999,7 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
             if (LLMRes)
                 LLMData = *LLMRes;
             else
-                co_await waitForMainThread([this] {
-                    showError("Couldn't read CCLocalLevels", "", false);
-                });
+                co_return Err("Couldn't read CCLocalLevels ({})", LLMRes.err()->toString());
         }
 
         if (Mod::get()->getSettingValue<GDriveConsts::backupSettingValue>("level-back-data").load && asp::fs::exists(unzipPath / GDriveConsts::auto_backups))
@@ -1125,9 +1022,7 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
                 }
             }
             else
-                co_await waitForMainThread([this] {
-                    showError("Couldn't copy auto_backups", "", false);
-                });
+                co_return Err("Couldn't copy auto_backups folder");
         }
 
         auto remuUnzip = asp::fs::removeDirAll(unzipPath);
@@ -1138,11 +1033,7 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
         auto strings = utils::string::splitView(sv, "|");
 
         if (m_loadTotal != saveFile.size() || strings.size() != 2)
-        {
-            co_await waitForMainThread(
-                [this] { showError("load failed:", "File isn't valid", false); });
-            co_return false;
-        }
+            co_return Err("Load failed, file isn't valid.");
 
         GMData = strings[0];
         LLMData = strings[1];
@@ -1156,16 +1047,19 @@ arc::Future<bool> GDriveManager::downloadSave(const int slot, web::WebRequest re
             loadLocalLevelManagerData(LLMData);
     });
 
-    co_return true;
+    co_return Ok();
 }
 
-arc::Future<std::optional<sizedata_map>> GDriveManager::getSizeInfo()
+arc::Future<Result<sizedata_map>> GDriveManager::getSizeInfo()
 {
     // Varz (vARS) (varaibles)
     std::string token = co_await getAccessToken();
-    auto parentID = co_await getMainFolderID(true);
-    if (token.empty() || !parentID || (*parentID).empty())
-        co_return std::nullopt;
+    auto parentID = GEODE_CO_UNWRAP(co_await getMainFolderID(true));
+    if (token.empty() || parentID.empty())
+    {
+        log::warn("token empty: {}, parentID empty: {}", token.empty(), parentID.empty());
+        co_return Err("Couldn't get size info, please try again later.");
+    }
 
     web::WebRequest req;
     web::WebResponse res;
@@ -1180,7 +1074,7 @@ arc::Future<std::optional<sizedata_map>> GDriveManager::getSizeInfo()
         req.removeParam("q");
         req.removeParam("pageToken");
         req.param("fields", "files/id,files/name,files/size, files/appProperties");
-        req.param("q", fmt::format("'{}' in parents and trashed=false and mimeType = 'application/vnd.google-apps.folder'", *parentID));
+        req.param("q", fmt::format("'{}' in parents and trashed=false and mimeType = 'application/vnd.google-apps.folder'", parentID));
         req.param("orderBy", "name_natural desc");
         if (!nextPageToken.empty())
             req.param("pageToken", nextPageToken);
@@ -1229,43 +1123,43 @@ arc::Future<std::optional<sizedata_map>> GDriveManager::getSizeInfo()
                             }
                         }
                         else
-                            co_return std::nullopt;
+                            co_return Err("Size info Failed. ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
                     } while (!nextPageToken.empty());
                 }
             }
         }
         else
-            co_return std::nullopt;
+            co_return Err("Size info Failed. ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
     } while (!nextPageToken.empty());
 
-    if (sizeDataMap.empty())
-        co_return std::nullopt;
-
-    co_return sizeDataMap;
+    co_return Ok(sizeDataMap);
 }
 
-arc::Future<bool> GDriveManager::getMetadata()
+arc::Future<Result<void>> GDriveManager::getMetadata()
 {
     m_gettingMetadata = true;
 
     // get token & parentID
     std::string token = co_await getAccessToken();
-    auto parentID = co_await getUserFolderID(true);
+    auto parentRes = co_await getUserFolderID(true);
+    std::string parentID;
     std::string nextPageToken;
-    if (!parentID)
+
+    if (parentRes)
+        parentID = parentRes.unwrap();
+    else
     {
-        log::warn("Couldn't find parentID while getting metadata");
         m_gettingMetadata = false;
-        co_return false;
+        co_return std::move(parentRes).asErr();
     }
     // setup req
     auto req = web::WebRequest();
     web::WebResponse res;
     req.header("Authorization", fmt::format("Bearer {}", token));
     req.param("fields", "files/name, files/size, files/modifiedTime, files/description");
-    req.param("q", fmt::format("'{}' in parents and trashed = false", *parentID));
+    req.param("q", fmt::format("'{}' in parents and trashed = false", parentID));
 
     // do-while loop to go through pages of the res
     do
@@ -1315,23 +1209,21 @@ arc::Future<bool> GDriveManager::getMetadata()
         }
         else
         {
-            log::warn("Couldn't get metadata: {}", res.string());
             m_gettingMetadata = false;
-            co_return false;
+            log::warn("Couldn't get metadata: {}", res.string());
+            co_return Err("Couldn't get metadata ({} {})", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
         }
     } while (!nextPageToken.empty());
 
     m_gettingMetadata = false;
 
-    co_return true;
+    co_return Ok();
 }
 
-arc::Future<bool> GDriveManager::setDescription(const std::string description, const int slot)
+arc::Future<Result<void>> GDriveManager::setDescription(const std::string description, const int slot)
 {
     std::string token = co_await getAccessToken();
-    auto fileID = co_await getFileID(slot, false, fmt::format("Slot {} title update failed", slot));
-    if (!fileID)
-        co_return false;
+    auto fileID = GEODE_CO_UNWRAP(co_await getFileID(slot, false));
 
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", token));
@@ -1340,40 +1232,29 @@ arc::Future<bool> GDriveManager::setDescription(const std::string description, c
     body.set("description", description);
     req.bodyJSON(body);
 
-    auto res = co_await req.patch(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID->first));
+    auto res = co_await req.patch(fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID.first));
     if (res.ok())
         m_metadataMap[slot]["description"] = description.data();
     else
-    {
-        co_await waitForMainThread([this, slot, &res] {
-            showError(fmt::format("Slot {} title update failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-        });
-        co_return false;
-    }
+        co_return Err("Slot {} description update failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
 
-    co_return true;
+    co_return Ok();
 }
 
-arc::Future<bool> GDriveManager::deleteFile(const int slot)
+arc::Future<Result<void>> GDriveManager::deleteFile(const int slot)
 {
     std::string token = co_await getAccessToken();
-    auto fileID = co_await getFileID(slot, false, fmt::format("Slot {} delete failed", slot));
-    if (!fileID)
-        co_return false;
+    auto fileID = GEODE_CO_UNWRAP(co_await getFileID(slot, false));
 
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", token));
     req.method("DELETE");
 
-    auto res = co_await req.send("DELETE", fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID->first));
+    auto res = co_await req.send("DELETE", fmt::format("https://www.googleapis.com/drive/v3/files/{}", fileID.first));
     if (res.error())
-    {
-        co_await waitForMainThread([this, slot, &res] {
-            showError(fmt::format("Slot {} delete failed", slot), fmt::format("error: {} {}", res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault()), false);
-        });
-        co_return false;
-    }
-    co_return true;
+        co_return Err("Slot {} delete failed. ({} {})", slot, res.code(), res.json().unwrapOrDefault()["error"].get<std::string>("status").unwrapOrDefault());
+
+    co_return Ok();
 }
 
 arc::Future<std::vector<GDriveManager::fileRevision>> GDriveManager::getRevisionList(const int slot)
@@ -1381,9 +1262,15 @@ arc::Future<std::vector<GDriveManager::fileRevision>> GDriveManager::getRevision
     std::vector<GDriveManager::fileRevision> arr = {};
 
     std::string token = co_await getAccessToken();
-    auto fileID = co_await getFileID(slot, false, "", "", true);
-    if (!fileID)
+
+    std::pair<std::string, GDriveConsts::slotInformation> fileID;
+    if (auto res = co_await getFileID(slot, false))
+        fileID = res.unwrap();
+    else
+    {
+        showError("File ID Error", res.err()->c_str(), false);
         co_return arr;
+    }
 
     auto req = web::WebRequest();
     req.header("Authorization", fmt::format("Bearer {}", token));
@@ -1397,7 +1284,7 @@ arc::Future<std::vector<GDriveManager::fileRevision>> GDriveManager::getRevision
         if (!nextPageToken.empty())
             req.param("pageToken", nextPageToken);
 
-        auto res = co_await req.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}/history", fileID->first));
+        auto res = co_await req.get(fmt::format("https://www.googleapis.com/drive/v3/files/{}/history", fileID.first));
 
         if (res.ok())
         {
@@ -1421,12 +1308,7 @@ arc::Future<std::string> GDriveManager::getRefreshToken()
     });
 
     if (!refreshToken || (refreshToken && (*refreshToken).empty()))
-    {
-        co_await waitForMainThread([this] {
-            signout(false);
-            showError("Refresh Token");
-        });
-    }
+        co_await signout(false, "Couldn't get refresh token, signing out...");
 
     if (refreshToken)
         co_return *refreshToken;
@@ -1525,7 +1407,8 @@ void GDriveManager::addToQueue(GDriveSlotBox *box, int slot)
     else if (slot == -999)
         return;
 
-        m_saveQueue.insert_or_assign(slot, box);
+    m_saveQueue.insert_or_assign(slot, box);
+
     if (m_saveQueue.begin()->first == slot)
         updateQueue();
 }
@@ -1633,7 +1516,7 @@ void GDriveManager::clearMetadata()
         map->clear();
 }
 
-geode::async::TaskHolder<bool> *GDriveManager::getMetadataListner()
+geode::async::TaskHolder<Result<void>> *GDriveManager::getMetadataListner()
 {
     return &m_metadataListener;
 };
@@ -1651,7 +1534,7 @@ void GDriveManager::checkForAutoBackup()
 
 constexpr std::string GDriveManager::getSaveFilename(const int slot)
 {
-    if(slot == 0)
+    if (slot == 0)
         return "auto-save.gdbsave";
     else
         return fmt::format("slot-{}.gdbsave", slot);

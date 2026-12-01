@@ -1,8 +1,8 @@
 #include "GDrivePopup.hpp"
+#include "GDriveAutoBox.hpp"
 #include "GDriveManager.hpp"
 #include "GDriveSigninPopup.hpp"
 #include "GDriveSizeInfoPopup.hpp"
-#include "GDriveAutoBox.hpp"
 #include <Geode/ui/GeodeUI.hpp>
 
 GDrivePopup *GDrivePopup::create()
@@ -90,7 +90,8 @@ bool GDrivePopup::init()
 
     /* Backup Box */
     auto backupBox = GDriveAutoBox::create();
-    if(backupBox){
+    if (backupBox)
+    {
         backupBox->setLayoutOptions(AxisLayoutOptions::create()->setPrevGap(18.7f));
         popupColumn->addChild(backupBox);
     }
@@ -126,15 +127,17 @@ bool GDrivePopup::init()
     m_pageButtonsRow->setID("page-button-row"_spr);
 
     /* Slot & metadata setup */
-    GDriveManager::getInstance()->getMetadataListner()->spawn(GDriveManager::getInstance()->getMetadata(), [this](bool gotData) {
+    GDriveManager::getInstance()->getMetadataListner()->spawn(GDriveManager::getInstance()->getMetadata(), [this](Result<void> gotData) {
         for (const auto &box : m_slotBoxes)
         {
             if (box)
                 box->loadMetadata();
         }
 
-        if (!gotData)
+        if (!gotData){
+            log::warn("{}", gotData.err());
             GDriveManager::getInstance()->showError("Couldn't get metadata,", "Please try again later", false);
+        }
     });
 
     showSlotPage(1);
@@ -214,7 +217,7 @@ bool GDrivePopup::init()
     bottomRightMenu->addChild(modSettingsButton);
 
     bottomRightMenu->setLayout(RowLayout::create()->setAxisAlignment(AxisAlignment::End)->setGap(3.f));
-    
+
     nameRow->setZOrder(1);
     return true;
 }
@@ -252,15 +255,17 @@ void GDrivePopup::onNameInfo(CCObject *sender)
 
 void GDrivePopup::onSizeInfo(CCObject *sender)
 {
-    GDriveLoadLayer *layer = GDriveLoadLayer::create();
-    layer->setMessage("Getting size information...");
-    layer->show();
-    async::spawn(GDriveManager::getInstance()->getSizeInfo(), [layer](std::optional<sizedata_map> sizeDataMap) {
-        layer->removeFromParent();
-        if (sizeDataMap)
+    showLoadLayer();
+    GDriveManager::loadLayerSetMessageEvent().send("Getting size information...");
+    async::spawn(GDriveManager::getInstance()->getSizeInfo(), [this](Result<sizedata_map> sizeDataMap) {
+        hideLoadLayer();
+        if (sizeDataMap && !sizeDataMap.unwrap().empty())
             GDriveSizeInfoPopup::create(*sizeDataMap);
         else
+        {
             FLAlertLayer::create("No Data", "Couldn't find any save files!\nMake sure to save atleast once before looking for size info!", "ok")->show();
+            log::warn("{}", sizeDataMap.err());
+        }
     });
 }
 

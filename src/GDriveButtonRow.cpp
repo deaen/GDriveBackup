@@ -95,7 +95,7 @@ class GDriveButtonRowNode : public SettingNodeV3
             [sender](auto, bool btn2) {
                 if (btn2)
                 {
-                    GDriveManager::getInstance()->signout(false);
+                    async::spawn(GDriveManager::getInstance()->signout(false, ""));
 
                     for (auto button : CCArrayExt<Button>(sender->getParent()->getChildren()))
                     {
@@ -143,12 +143,14 @@ class GDriveButtonRowNode : public SettingNodeV3
                                     auto fileData = std::move(fileRes).unwrap();
 
                                     auto loadLayer = GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
-                                    async::spawn(GDriveManager::getInstance()->downloadSave(-1, web::WebRequest(), loadLayer, (filePath.extension() == "gdbsave") ? GDriveConsts::slotType::New : GDriveConsts::slotType::Old, fileData), [](bool ok) {
+                                    async::spawn(GDriveManager::getInstance()->downloadSave(-1, web::WebRequest(), (filePath.extension() == "gdbsave") ? GDriveConsts::slotType::New : GDriveConsts::slotType::Old, fileData), [](Result<void> res) {
                                         if (auto popup = GDriveManager::getInstance()->getCurrentPopup())
                                             popup->hideLoadLayer();
 
-                                        if (ok)
+                                        if (res)
                                             Notification::create("GDrive Backup: Load Complete!", NotificationIcon::Success, 5.f)->show();
+                                        else
+                                            GDriveManager::getInstance()->showError("", *res.err(), false);
                                     });
                                 }
                                 else

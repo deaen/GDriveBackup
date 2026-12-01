@@ -81,4 +81,7 @@ class GDriveSlotBox : public CCNode
     void onHistory(CCObject *sender);
 
     float getCalculatedScale(float childWidth, float childScale);
+
+    ListenerHandle m_percentageHandle;
+    ListenerHandle m_messageHandle;
 };

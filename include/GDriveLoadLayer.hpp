@@ -1,18 +1,11 @@
 #pragma once
-#include "GDriveConsts.hpp"
 using namespace geode::prelude;
 
 class GDriveLoadLayer : public Popup
 {
   public:
     static GDriveLoadLayer *create();
-
-    void setPercentage(const size_t progress);
-    void setMessage(const std::string_view message);
-    void showPercentage(const size_t total);
-    void showFileInfo(GDriveConsts::slotInformation info);
-    void hidePercentage();
-
+    
   private:
     bool init() override;
 
@@ -21,4 +14,10 @@ class GDriveLoadLayer : public Popup
     CCMenu *m_menu;
     CCLabelBMFont *m_statusMessage;
     CCLabelBMFont *m_statusPercentage;
+
+    ListenerHandle m_setPercentageHandle;
+    ListenerHandle m_setMessageHandle;
+    ListenerHandle m_showPercentageHandle;
+    ListenerHandle m_hidePercentageHandle;
+    ListenerHandle m_showInfoHandle;
 };

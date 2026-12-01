@@ -224,6 +224,15 @@ bool GDriveSlotBox::init(int slot, bool enableEditMode)
 
     updateStatus();
 
+    m_percentageHandle = GDriveManager::boxPercentageEvent(getSlot()).listen([this](size_t size) {
+        setStatusPercentage(size);
+        return ListenerResult::Stop;
+    });
+
+    m_messageHandle = GDriveManager::boxMessageEvent(getSlot()).listen([this](std::string message) {
+        setStatusMessage(message);
+        return ListenerResult::Stop;
+    });
     return true;
 }
 
@@ -329,27 +338,26 @@ void GDriveSlotBox::onCancel(CCObject *sender)
         },
         false, true);
 
-        popup->m_button1->updateBGImage("GJ_button_06.png");
-        popup->show();
+    popup->m_button1->updateBGImage("GJ_button_06.png");
+    popup->show();
 }
 
 void GDriveSlotBox::onSlotInfo(CCObject *sender)
 {
-    GDriveLoadLayer *layer = GDriveLoadLayer::create();
-    layer->setMessage(fmt::format("Getting slot {}'s information...", getSlot()));
-    layer->show();
-    async::spawn(GDriveManager::getInstance()->getFileID(getSlot(), false), [layer, this](std::optional<std::pair<std::string, GDriveConsts::slotInformation>> file) {
-        layer->removeFromParent();
+    GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
+    GDriveManager::loadLayerSetMessageEvent().send(fmt::format("Getting slot {}'s information...", getSlot()));
+    async::spawn(GDriveManager::getInstance()->getFileID(getSlot(), false), [this](Result<std::pair<std::string, GDriveConsts::slotInformation>> res) {
+        GDriveManager::getInstance()->getCurrentPopup()->hideLoadLayer();
 
-        if (file)
+        if (GEODE_UNWRAP_EITHER(file, err, res))
         {
             createQuickPopup(
                 fmt::format("Slot {} information", getSlot()).c_str(), // title
-                "Optional data avaliable in this slot\n" + fmt::format("Platformer saves: {}", (file->second.platformerSaves) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Editor auto-backups: {}", (file->second.editorBackups) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Custom keybinds: {}", (file->second.keybinds) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Game & editor options: {}", (file->second.gameOptions) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>"),
+                "Optional data avaliable in this slot\n" + fmt::format("Platformer saves: {}", (file.second.platformerSaves) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Editor auto-backups: {}", (file.second.editorBackups) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Custom keybinds: {}", (file.second.keybinds) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>") + "\n" + fmt::format("Game & editor options: {}", (file.second.gameOptions) ? ":check: <cg>Available</c>" : ":exclamation:<cr>Missing</c>"),
                 "OK", nullptr, 300.f, nullptr);
         }
         else
-            GDriveManager::getInstance()->showError("Couldn't get slot info,", "please try again", false);
+            GDriveManager::getInstance()->showError("Couldn't get slot info,", err, false);
     });
 }
 
@@ -373,12 +381,11 @@ void GDriveSlotBox::onDelete(CCObject *sender)
                 [this](auto, bool btn2) {
                     if (btn2)
                     {
-                        GDriveLoadLayer *layer = GDriveLoadLayer::create();
-                        layer->setMessage(fmt::format("Deleting Slot {}...", getSlot()));
-                        layer->show();
-                        async::spawn(GDriveManager::getInstance()->deleteFile(getSlot()), [layer, this](bool ok) {
-                            layer->removeFromParent();
-                            if (ok)
+                        GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
+                        GDriveManager::loadLayerSetMessageEvent().send(fmt::format("Deleting slot {}...", getSlot()));
+                        async::spawn(GDriveManager::getInstance()->deleteFile(getSlot()), [this](Result<void> res) {
+                            GDriveManager::getInstance()->getCurrentPopup()->hideLoadLayer();
+                            if (res)
                             {
                                 Notification::create(fmt::format("Save {} successfully deleted", getSlot()), NotificationIcon::Success, 3.f)->show();
                                 auto metadataMap = GDriveManager::getInstance()->getMetadataMap();
@@ -387,6 +394,8 @@ void GDriveSlotBox::onDelete(CCObject *sender)
                                 updateInfo();
                                 setEditMode(false);
                             }
+                            else
+                                GDriveManager::getInstance()->showError("", *res.err(), false);
                         });
                     }
                 },
@@ -408,16 +417,17 @@ void GDriveSlotBox::onConfirmTitle(CCObject *sender)
     createQuickPopup((input.empty()) ? "Reset slot title" : "Change slot title", (input.empty()) ? fmt::format("<cr>Reset</c> slot {}'s title to default?", getSlot()) : fmt::format("Change slot {}'s title to <cy>{}</c>?\n<cl>(the new title will be uploaded to google drive)</c>", getSlot(), input), "Cancel", "Confirm", [input, this](auto, bool btn2) {
         if (btn2)
         {
-            GDriveLoadLayer *layer = GDriveLoadLayer::create();
-            layer->setMessage("Setting new title...");
-            layer->show();
-            async::spawn(GDriveManager::getInstance()->setDescription(input, getSlot()), [layer, this](bool ok) {
-                layer->removeFromParent();
-                if (ok)
+            GDriveManager::getInstance()->getCurrentPopup()->showLoadLayer();
+            GDriveManager::loadLayerSetMessageEvent().send("Setting new title...");
+            async::spawn(GDriveManager::getInstance()->setDescription(input, getSlot()), [this](Result<void> res) {
+                GDriveManager::getInstance()->getCurrentPopup()->hideLoadLayer();
+                if (res)
                 {
                     Notification::create("New slot title successfully set!", NotificationIcon::Success, 3.f)->show();
                     updateInfo();
                 }
+                else
+                    GDriveManager::getInstance()->showError("", *res.err(), false);
             });
         }
         else

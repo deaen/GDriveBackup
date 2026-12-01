@@ -3,6 +3,7 @@ using namespace geode::prelude;
 
 #include "GDrivePopup.hpp"
 #include "GDriveSigninPopup.hpp"
+#include "GDriveConsts.hpp"
 
 using folderdata_map = std::map<std::string, std::string>;         // var = value
 using sizedata_map = std::map<std::string, folderdata_map>;        // username = [var, value]
@@ -21,8 +22,8 @@ class GDriveManager : public cocos2d::CCObject
 
     enum class boxType
     {
-      Slot,
-      Auto
+        Slot,
+        Auto
     };
 
     struct fileRevision
@@ -39,7 +40,7 @@ class GDriveManager : public cocos2d::CCObject
 
     void signin();
     void verify();
-    void signout(bool openAgain);
+    arc::Future<void> signout(bool openAgain, std::string error);
     arc::Future<std::string> getEmail();
     async::TaskHolder<std::string> *getEmailListner();
 
@@ -55,29 +56,59 @@ class GDriveManager : public cocos2d::CCObject
     Status checkStatus(GDriveSlotBox *box);
 
     void loadData(int slot);
-    arc::Future<bool> downloadSave(int slot, web::WebRequest responseReq, GDriveLoadLayer *loadLayer, GDriveConsts::slotType saveFileType = GDriveConsts::slotType::Old, ByteVector saveFile = {});
+    arc::Future<Result<void>> downloadSave(int slot, web::WebRequest responseReq, GDriveConsts::slotType saveFileType = GDriveConsts::slotType::Old, ByteVector saveFile = {});
     size_t getSaveProgress();
     size_t getSaveTotal();
 
-    arc::Future<bool> getMetadata();
-    async::TaskHolder<bool> *getMetadataListner();
+    arc::Future<Result<void>> getMetadata();
+    async::TaskHolder<Result<void>> *getMetadataListner();
     bool getMetadataStatus();
     metadata_map *getMetadataMap();
-    arc::Future<std::optional<sizedata_map>> getSizeInfo();
+    arc::Future<Result<sizedata_map>> getSizeInfo();
 
-    arc::Future<std::optional<std::pair<std::string, GDriveConsts::slotInformation>>> getFileID(int slot, bool autoCreateFolder, std::string error = "", std::string defparentID = "", bool visibleError = true);
-    arc::Future<bool> setDescription(std::string description, int slot);
-    arc::Future<bool> deleteFile(int slot);
+    arc::Future<Result<std::pair<std::string, GDriveConsts::slotInformation>>> getFileID(int slot, bool autoCreateFolder, std::string defaultParentID = "");
+    arc::Future<Result<void>> setDescription(std::string description, int slot);
+    arc::Future<Result<void>> deleteFile(int slot);
 
     void showError(std::string_view title = "GDriveBackup", std::string_view error = "", bool invasive = true, bool includeDefaultBody = true);
 
+
+    // i feel like im using these wrong... ¯\_(ツ)_/¯
+    struct boxPercentageEvent : Event<boxPercentageEvent, bool(size_t size), void(int slot)>
+    {
+        using Event::Event;
+    };
+    struct boxMessageEvent : Event<boxMessageEvent, bool(std::string message), void(int slot)>
+    {
+        using Event::Event;
+    };
+    struct loadLayerSetPercentageEvent : Event<loadLayerSetPercentageEvent, bool(size_t progress), void()>
+    {
+        using Event::Event;
+    };
+    struct loadLayerSetMessageEvent : Event<loadLayerSetMessageEvent, bool(std::string message), void()>
+    {
+        using Event::Event;
+    };
+    struct loadLayerShowPercentageEvent : Event<loadLayerShowPercentageEvent, bool(size_t total), void()>
+    {
+        using Event::Event;
+    };
+    struct loadLayerhidePercentageEvent : Event<loadLayerhidePercentageEvent, bool(), void()>
+    {
+        using Event::Event;
+    };
+    struct loadLayerShowInfoEvent : Event<loadLayerShowInfoEvent, bool(GDriveConsts::slotInformation info), void()>
+    {
+        using Event::Event;
+    };
   private:
     GDriveManager();
 
     void updateQueue();
 
     void saveData(int slot);
-    arc::Future<bool> uploadSave(int slot, web::WebRequest responseReq);
+    arc::Future<Result<void>> uploadSave(int slot, web::WebRequest responseReq);
     bool loadGameManagerData(std::string_view GMString);
     bool loadLocalLevelManagerData(std::string_view LLMString);
     size_t getLoadProgress();
@@ -86,11 +117,11 @@ class GDriveManager : public cocos2d::CCObject
     void setGettingMetadataStatus(bool status);
     void clearMetadata();
 
-    arc::Future<std::optional<std::string>> findFolder(std::string name, bool findByaccountID, std::string accountID = "", std::string parentID = "");
-    arc::Future<std::optional<std::string>> createFolder(std::string name, std::string accountID = "", std::string parentID = "");
-    arc::Future<bool> renameFolder(std::string fileID, std::string name, std::string accountID);
-    arc::Future<std::optional<std::string>> getMainFolderID(bool autoCreate = true);
-    arc::Future<std::optional<std::string>> getUserFolderID(bool autoCreate = true);
+    arc::Future<Result<std::string>> findFolder(std::string name, bool findByaccountID, std::string accountID = "", std::string parentID = "");
+    arc::Future<Result<std::string>> createFolder(std::string name, std::string accountID = "", std::string parentID = "");
+    arc::Future<Result<void>> renameFolder(std::string fileID, std::string name, std::string accountID);
+    arc::Future<Result<std::string>> getMainFolderID(bool autoCreate = true);
+    arc::Future<Result<std::string>> getUserFolderID(bool autoCreate = true);
     constexpr std::string getSaveFilename(int slot);
 
     arc::Future<std::vector<fileRevision>> getRevisionList(int slot);
@@ -103,13 +134,14 @@ class GDriveManager : public cocos2d::CCObject
     GDrivePopup *m_currentPopup = nullptr;
     GDriveSigninPopup *m_currentSigninPopup = nullptr;
 
-    async::TaskHolder<bool> m_saveListener;
-    async::TaskHolder<bool> m_loadListener;
-    async::TaskHolder<bool> m_metadataListener;
+    async::TaskHolder<Result<void>> m_saveListener;
+    async::TaskHolder<Result<void>> m_loadListener;
+    async::TaskHolder<Result<void>> m_metadataListener;
     async::TaskHolder<std::string> m_emailListener;
 
-    // std::map<int, std::pair<CCNode*, boxType>> m_saveQueue;
-    std::map<int, GDriveSlotBox*> m_saveQueue;
+    // std::unordered_map<int, std::pair<CCNode*, boxType>> m_saveQueuePointers;
+    // std::vector<int> m_saveBueue;
+    std::unordered_map<int, GDriveSlotBox *> m_saveQueue;
 
     size_t m_saveProgress = 0;
     size_t m_saveTotal = 0;
